@@ -121,6 +121,49 @@ async def test_current_signal_calendar_event_returns_active_interval():
     assert ev.start < ev.end
 
 
+def _signal_calendar(signals, now, monkeypatch):
+    """A CezCurrentSignalCalendar over ``signals`` with ``dt_util.now()`` pinned."""
+    from homeassistant.util import dt as dt_util
+
+    monkeypatch.setattr(dt_util, "now", lambda: now)
+    hass = SimpleNamespace(config=SimpleNamespace(time_zone="Europe/Prague"))
+    hub = DummyHub(ean="123", signals_coordinator=DummyCoordinator({"123": {"signals": signals}}), hass=hass)
+    return CezCurrentSignalCalendar(hub, "123"), hass
+
+
+PRAGUE = dt.timezone(dt.timedelta(hours=1))  # CET, the tests below use winter dates
+
+
+async def test_current_signal_calendar_event_returns_next_interval_when_none_is_active(monkeypatch):
+    """Between two intervals ``event`` is the upcoming one, so HA can schedule its start."""
+    signals = [
+        {"datum": "04.12.2026", "nazevSignalu": "NT", "casy": "00:00 - 05:56; 06:55 - 08:31"},
+        {"datum": "05.12.2026", "nazevSignalu": "NT", "casy": "00:00 - 05:56"},
+    ]
+    now = dt.datetime(2026, 12, 4, 6, 0, tzinfo=PRAGUE)
+    cal, _ = _signal_calendar(signals, now, monkeypatch)
+
+    ev = cal.event
+
+    assert ev.start == dt.datetime(2026, 12, 4, 6, 55, tzinfo=PRAGUE)
+    assert ev.end == dt.datetime(2026, 12, 4, 8, 31, tzinfo=PRAGUE)
+    assert ev.summary == "Signál NT"
+
+
+async def test_current_signal_calendar_event_at_interval_end_is_the_next_one(monkeypatch):
+    signals = [{"datum": "04.12.2026", "nazevSignalu": "NT", "casy": "00:00 - 05:56; 06:55 - 08:31"}]
+    cal, _ = _signal_calendar(signals, dt.datetime(2026, 12, 4, 5, 56, tzinfo=PRAGUE), monkeypatch)
+
+    assert cal.event.start == dt.datetime(2026, 12, 4, 6, 55, tzinfo=PRAGUE)
+
+
+async def test_current_signal_calendar_event_is_none_after_the_last_interval(monkeypatch):
+    signals = [{"datum": "04.12.2026", "nazevSignalu": "NT", "casy": "00:00 - 05:56"}]
+    cal, _ = _signal_calendar(signals, dt.datetime(2026, 12, 4, 6, 0, tzinfo=PRAGUE), monkeypatch)
+
+    assert cal.event is None
+
+
 async def test_outage_calendar_parses_and_handles_midnight_cross():
     # Outage starting in the evening and ending after midnight
     outages_for_ean = [
