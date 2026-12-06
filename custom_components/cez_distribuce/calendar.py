@@ -142,6 +142,11 @@ class CezCurrentSignalCalendar(CoordinatorEntity, CalendarEntity):
         if not signals:
             return None
         now = dt_util.now()
+        # Without an active interval the next upcoming one is returned, as
+        # CalendarEntity expects. Home Assistant uses it to schedule the state
+        # change at its start; otherwise the state turns "on" only with the
+        # next coordinator refresh.
+        upcoming = None
         # Iterate intervals and return the first that covers now
         for s in signals:
             date_str = s.get("datum")
@@ -177,7 +182,10 @@ class CezCurrentSignalCalendar(CoordinatorEntity, CalendarEntity):
                 edt = edt.astimezone(now.tzinfo)
                 if edt <= sdt:
                     edt = edt + dt.timedelta(days=1)
-                if sdt <= now <= edt:
+                if sdt > now and (upcoming is None or sdt < upcoming[0]):
+                    upcoming = (sdt, edt, name)
+                # The end is exclusive: at that instant the next interval is due
+                if sdt <= now < edt:
                     # Build location string with EAN and address for this OM
                     location_parts: List[str] = []
                     if self._ean:
@@ -187,6 +195,8 @@ class CezCurrentSignalCalendar(CoordinatorEntity, CalendarEntity):
                         location_parts.append(addr)
                     location = " – ".join(location_parts) if location_parts else None
                     return CalendarEvent(summary=f"Signál {name}", start=sdt, end=edt, location=location)
+        if upcoming:
+            return CalendarEvent(summary=f"Signál {upcoming[2]}", start=upcoming[0], end=upcoming[1])
         return None
 
     async def async_get_events(self, hass: HomeAssistant, start_date: dt.datetime, end_date: dt.datetime) -> List[
